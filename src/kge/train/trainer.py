@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from typing import Callable, Sequence
 
 import torch
 
@@ -42,10 +43,15 @@ class Trainer:
         factory: TripleFactory,
         config: TrainConfig | None = None,
         device: torch.device | str = "cuda",
+        coherence_terms: Sequence[tuple[float, Callable[[KGEModel], torch.Tensor]]] | None = None,
     ) -> None:
         self.model = model
         self.factory = factory
         self.config = config or TrainConfig()
+        # Coherence objectives: (weight, fn) pairs added to the link loss each
+        # batch, fn(model) -> scalar penalty (see kge.train.objectives). This
+        # turns one shared-entity model into a multi-objective one (GMS Eq. 9).
+        self.coherence_terms = list(coherence_terms or [])
         self.device = torch.device(
             device if torch.cuda.is_available() or device == "cpu" else "cpu"
         )
@@ -97,6 +103,10 @@ class Trainer:
         # Entropy penalty drives a mixture's router to commit per relation.
         if self.config.entropy_weight and hasattr(self.model, "routing_entropy"):
             loss = loss + self.config.entropy_weight * self.model.routing_entropy()
+        # Coherence objectives (symmetry, inverse, composition, holonomy): each a
+        # differentiable structural residual added to the link loss.
+        for weight, fn in self.coherence_terms:
+            loss = loss + weight * fn(self.model)
         return loss
 
     # --- epochs -------------------------------------------------------------

@@ -14,7 +14,7 @@ unified geometric operator every model is a configuration of, structural
 diagnostics, and score calibration.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from kge.data import TripleFactory, load_dataset
 from kge.eval import evaluate, RankingMetrics

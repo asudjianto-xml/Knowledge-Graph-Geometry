@@ -76,6 +76,56 @@ def relation_signatures(triples: torch.Tensor, n_relations: int) -> list[Relatio
     return out
 
 
+@dataclass
+class ObjectiveRouting:
+    """A measured routing of relations to coherence objectives (\\cref{ch:heterogeneity}
+    gating, extended from operators to objectives). Each field is read from the edge
+    set, so the assignment is checkable and does not wash out."""
+
+    symmetric: list[int]                 # sym_rate high -> symmetry objective
+    inverse_pairs: list[tuple[int, int]]  # edges(s) == reverse(edges(r)) -> inverse objective
+    caps: list[int]                       # many-to-one onto a small literal tail set -> cap objective
+
+
+def route_objectives(
+    triples: torch.Tensor,
+    n_relations: int,
+    *,
+    sym_thresh: float = 0.9,
+    inv_thresh: float = 0.9,
+    cap_heads_per_tail: float = 10.0,
+    cap_max_tails: int = 16,
+) -> ObjectiveRouting:
+    """Route each relation to the coherence objective its measured structure demands.
+
+    The same gate as :func:`assign_operators`, read for objectives instead of operators:
+    a symmetric relation is routed the symmetry objective, a pair whose edges reverse each
+    other the inverse objective, and a relation that is many-to-one onto a small set of
+    (literal) tails the cap-admissibility objective. Composition/holonomy is not a
+    per-relation edge statistic --- it is a declared path condition of the query graph ---
+    so it is not routed here. The assignment is a measurement, not a learned choice.
+    """
+    sigs = relation_signatures(triples, n_relations)
+    edges: dict[int, set] = defaultdict(set)
+    tails: dict[int, set] = defaultdict(set)
+    for h, r, t in triples.tolist():
+        edges[r].add((h, t))
+        tails[r].add(t)
+
+    symmetric = [s.relation for s in sigs if s.sym_rate >= sym_thresh]
+    caps = [s.relation for s in sigs
+            if s.heads_per_tail >= cap_heads_per_tail and 0 < len(tails[s.relation]) <= cap_max_tails]
+    inverse_pairs: list[tuple[int, int]] = []
+    for r in range(n_relations):
+        for s in range(r + 1, n_relations):
+            if not edges[r] or not edges[s]:
+                continue
+            rev = {(t, h) for (h, t) in edges[r]}
+            if len(rev & edges[s]) / len(edges[r]) >= inv_thresh:
+                inverse_pairs.append((r, s))
+    return ObjectiveRouting(symmetric=symmetric, inverse_pairs=inverse_pairs, caps=caps)
+
+
 def assign_operators(
     signatures: list[RelationSignature],
     card_thresh: float = 1.8,
